@@ -908,6 +908,10 @@ wheels = [
 name = "tsingyun-vision-aiming-homework"
 version = "0.1.0"
 source = { virtual = "." }
+dependencies = [
+    { name = "opencv-python" },
+    { name = "pytest" },
+]
 
 [package.optional-dependencies]
 dev = [
@@ -926,7 +930,9 @@ vision = [
 [package.metadata]
 requires-dist = [
     { name = "numpy", marker = "extra == 'vision'", specifier = ">=1.26" },
+    { name = "opencv-python", specifier = ">=4.13.0.92" },
     { name = "opencv-python", marker = "extra == 'vision'", specifier = ">=4.8" },
+    { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "torch", marker = "extra == 'train'", specifier = ">=2.2" },
     { name = "torchvision", marker = "extra == 'train'", specifier = ">=0.17" },
