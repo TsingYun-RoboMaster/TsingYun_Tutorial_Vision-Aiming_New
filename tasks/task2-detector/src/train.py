@@ -28,15 +28,20 @@ class MNISTClassifier(nn.Module):
     def __init__(self, input_size: int = 28 * 28, num_classes: int = 10) -> None:
         super().__init__()
         # TODO(student): fill in your custom model architectures
+        self.flatten = nn.Flatten()
         self.fc1 = nn.Linear(input_size, 256)
+        self.relu1 = nn.ReLU()
         self.fc2 = nn.Linear(256, 128)
+        self.relu2 = nn.ReLU()
         self.fc3 = nn.Linear(128, num_classes)
 
     def forward(self, inputs):
         # TODO(student): fill in your forward process according to your model
-        x = inputs.view(inputs.size(0), -1)
-        x = torch.relu(self.fc1(x))
-        x = torch.relu(self.fc2(x))
+        x = self.flatten(inputs)
+        x = self.fc1(x)
+        x = self.relu1(x)
+        x = self.fc2(x)
+        x = self.relu2(x)
         x = self.fc3(x)
         return x
 
