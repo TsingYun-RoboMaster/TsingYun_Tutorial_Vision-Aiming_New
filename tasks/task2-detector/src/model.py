@@ -68,6 +68,9 @@ def predict_mnist_digit(model: object, model_input: np.ndarray) -> tuple[int, fl
     return digit, confidence
 
 
+_model_cache: dict[str, object] = {}
+
+
 def classify_mnist_digit(board_crop: ImageLike, model_path: Path = DEFAULT_MODEL_PATH) -> tuple[int, float]:
     # TODO(student): Classify the MNIST digit shown on one detected board crop.
     # model_input = preprocess_mnist_crop(board_crop)
@@ -75,6 +78,9 @@ def classify_mnist_digit(board_crop: ImageLike, model_path: Path = DEFAULT_MODEL
     # digit, confidence = predict_mnist_digit(model, model_input)
     # return digit, confidence
     model_input = preprocess_mnist_crop(board_crop)
-    model = load_mnist_model(model_path)
+    key = str(model_path)
+    if key not in _model_cache:
+        _model_cache[key] = load_mnist_model(model_path)
+    model = _model_cache[key]
     digit, confidence = predict_mnist_digit(model, model_input)
     return digit, confidence

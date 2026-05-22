@@ -11,6 +11,8 @@ for module_path in (ROOT, ROOT / "src", ROOT / "tasks" / "task2-detector" / "src
     if path_str not in sys.path:
         sys.path.insert(0, path_str)
 
+import torch  # must be imported before cv2 to avoid DLL conflicts on Windows
+
 import cv2
 import numpy as np
 

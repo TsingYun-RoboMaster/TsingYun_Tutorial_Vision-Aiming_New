@@ -31,55 +31,86 @@ namespace hw
 
     void KalmanTracker::AxisFilter::predict(double dt, double process_noise)
     {
-        // TODO(student): Implement the constant-velocity Kalman predict step.
-        // dt = max(dt, 0)
-        // position = position + velocity * dt
-        // F = [[1, dt],
-        //      [0, 1]]
-        // Q = process_noise * [[dt^4 / 4, dt^3 / 2],
-        //                      [dt^3 / 2, dt^2]]
+        if (dt < 0.0) dt = 0.0;
+
+        // state prediction: position += velocity * dt
+        position = position + velocity * dt;
+
         // P = F * P * F^T + Q
-        // store the updated position, velocity, and covariance
-        throw std::logic_error("NotImplementedError: KalmanTracker::AxisFilter::predict");
+        double dt2 = dt * dt;
+        double dt3 = dt2 * dt;
+        double dt4 = dt3 * dt;
+
+        double new_p00 = p00 + dt * (p01 + p10) + dt2 * p11 + process_noise * dt4 / 4.0;
+        double new_p01 = p01 + dt * p11 + process_noise * dt3 / 2.0;
+        double new_p10 = p10 + dt * p11 + process_noise * dt3 / 2.0;
+        double new_p11 = p11 + process_noise * dt2;
+
+        p00 = new_p00;
+        p01 = new_p01;
+        p10 = new_p10;
+        p11 = new_p11;
     }
 
     void KalmanTracker::AxisFilter::update(double measured_position, double measurement_noise)
     {
-        // TODO(student): Implement the 1D position measurement update step.
-        // residual = measured_position - position
-        // H = [1, 0]
-        // S = H * P * H^T + measurement_noise
-        // if S is not positive:
-        //     return without updating
+        double residual = measured_position - position;
+
+        // S = H * P * H^T + R = p00 + measurement_noise
+        double S = p00 + measurement_noise;
+        if (S <= 0.0) return;
+
         // K = P * H^T / S
-        // position = position + K[0] * residual
-        // velocity = velocity + K[1] * residual
-        // P = (I - K * H) * P
-        throw std::logic_error("NotImplementedError: KalmanTracker::AxisFilter::update");
+        double k0 = p00 / S;
+        double k1 = p10 / S;
+
+        // state update
+        position = position + k0 * residual;
+        velocity = velocity + k1 * residual;
+
+        // P = (I - K * H) * P, save old values first
+        double old_p00 = p00;
+        double old_p01 = p01;
+        p00 = (1.0 - k0) * old_p00;
+        p01 = (1.0 - k0) * old_p01;
+        p10 = p10 - k1 * old_p00;
+        p11 = p11 - k1 * old_p01;
     }
 
     TrackState KalmanTracker::update(const Vec3 &measurement, double dt)
     {
-        // TODO(student): Update tracker state from one measured 3D point.
-        // if tracker is not initialized:
-        //     initialize x, y, z filters with measurement components
-        //     set all velocities to zero
-        //     mark tracker as active
-        //     return current state
-        // predict each axis filter using dt
-        // update each axis filter with its measured coordinate
-        // return position, velocity, and tracking flag
-        throw std::logic_error("NotImplementedError: KalmanTracker::update");
+        if (!tracking_)
+        {
+            x_.reset(measurement.x);
+            y_.reset(measurement.y);
+            z_.reset(measurement.z);
+            tracking_ = true;
+            return stateFromFilters();
+        }
+
+        x_.predict(dt, process_noise_);
+        y_.predict(dt, process_noise_);
+        z_.predict(dt, process_noise_);
+
+        x_.update(measurement.x, measurement_noise_);
+        y_.update(measurement.y, measurement_noise_);
+        z_.update(measurement.z, measurement_noise_);
+
+        return stateFromFilters();
     }
 
     TrackState KalmanTracker::predict(double dt)
     {
-        // TODO(student): Predict target state when a detection is missing.
-        // if tracker is not active:
-        //     return a non-tracking state
-        // predict x, y, z filters with dt
-        // return predicted position and velocity
-        throw std::logic_error("NotImplementedError: KalmanTracker::predict");
+        if (!tracking_)
+        {
+            return TrackState{};
+        }
+
+        x_.predict(dt, process_noise_);
+        y_.predict(dt, process_noise_);
+        z_.predict(dt, process_noise_);
+
+        return stateFromFilters();
     }
 
     TrackState KalmanTracker::stateFromFilters() const
