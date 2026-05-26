@@ -113,7 +113,30 @@ def order_corners(corners: Sequence[Point2D]) -> CornerSet:
     # Input: four 2D corners in arbitrary order.
     # Output: corners ordered as top-left, top-right, bottom-right, bottom-left.
     # Compute a stable ordering rule that works for the target board geometry.
-    raise NotImplementedError("order_corners is not implemented")
+    if len(corners) != 4:
+        raise ValueError(f"Expected 4 corners, got {len(corners)}")
+
+    xs = [float(point[0]) for point in corners]
+    ys = [float(point[1]) for point in corners]
+    min_x = min(xs)
+    max_x = max(xs)
+    min_y = min(ys)
+    max_y = max(ys)
+    ordered_corners: list[Point2D | None] = [None, None, None, None]
+    for point in corners:
+        x, y = float(point[0]), float(point[1])
+        if x < (min_x + max_x) / 2:
+            if y < (min_y + max_y) / 2:
+                ordered_corners[0] = point  # top-left
+            else:
+                ordered_corners[3] = point  # bottom-left
+        else:
+            if y < (min_y + max_y) / 2:
+                ordered_corners[1] = point  # top-right
+            else:
+                ordered_corners[2] = point  # bottom-right
+
+    return tuple(ordered_corners)  
 
 
 def detect_bbox(image: ImageLike, threshold: int = 200) -> list[CornerSet]:
@@ -134,8 +157,35 @@ def detect_bbox(image: ImageLike, threshold: int = 200) -> list[CornerSet]:
     #     corners = order_corners(the four polygon vertices)
     #     append corners to corner_candidates
     # return corner_candidates
-    raise NotImplementedError("detect_bbox is not implemented")
+    image_uint8 = np.asarray(image,dtype=np.uint8)
+    R = image_uint8[:,:,2]
+    G = image_uint8[:,:,1]
+    B = image_uint8[:,:,0]
 
+    red_mask = (R > 200) & (R > G * 1.5) & (R > B * 1.5)
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
+    red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_OPEN, kernel)
+    red_mask = red_mask.astype(np.uint8) * 255
+
+    contours,_ = cv2.findContours(red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    corner_candidates = []
+
+    for contour in contours:
+        if cv2.contourArea(contour)<200 :
+            continue
+        epsilon = 0.02 * cv2.arcLength(contour, True)
+        polygon = cv2.approxPolyDP(contour, epsilon, True)
+        if len(polygon)!=4 :
+            continue
+        x, y, w, h = cv2.boundingRect(polygon)
+        if not cv2.isContourConves(polygon) or w/h<0.5 or w/h >3.0:
+            continue
+        
+        pts = [(float(p[0][0]), float(p[0][1])) for p in polygon]
+        corners = order_corners(pts)
+        corner_candidates.append(corners)
+
+    return corner_candidates
 
 def detect_mnist_board(image: ImageLike, threshold: int = 200) -> list[Detection]:
     # TODO(student): Classify detected MNIST-board candidates and filter them.
@@ -145,8 +195,22 @@ def detect_mnist_board(image: ImageLike, threshold: int = 200) -> list[Detection
     # Step 2: call crop_bbox(...) to extract candidate crops.
     # Step 3: call classify_mnist_digit(...) on each crop and filter low-confidence results.
     # Step 4: package the remaining results as Detection objects.
-    raise NotImplementedError("detect_mnist_board is not implemented")
-
+    corner_candidates = detect_bbox(image, threshold)
+    candidate_crops = crop_bbox(image, corner_candidates)
+    detections = []
+    for i, crop in enumerate(candidate_crops):
+        class_id, confidence = classify_mnist_digit(crop)
+        if confidence < 0.9 :
+            continue
+        bbox = _bbox_from_corners(corner_candidates[i])
+        detection = Detection(
+            class_id=class_id,
+            confidence=confidence,
+            bbox=bbox,
+            corners=corner_candidates[i]
+        )
+        detections.append(detection)
+    return detections
 
 def solve_pnp(
     detections: Sequence[Detection],
@@ -174,4 +238,22 @@ def solve_pnp(
     #     fill detection.rvec and detection.tvec with the OpenCV result
     #     append detection to result
     # return result
-    raise NotImplementedError("solve_pnp is not implemented")
+    half_width = board_width_meters / 2
+    half_height = board_height_meters / 2
+    points = [(-half_width, -half_height, 0),
+            (half_width, -half_height, 0),
+            (half_width, half_height, 0),
+            (-half_width, half_height, 0)]
+    object_points = np.array(points, dtype=np.float32)
+    camera_array = np.array(camera_matrix, dtype=np.float64)
+    dist_array = np.zeros(4,dtype=np.float64)if dist_coeffs is None else np.array(dist_coeffs, dtype=np.float64)
+    result = []
+    for detection in detections:
+        image_points = np.array(detection.corners, dtype=np.float32)
+        success, rvec, tvec = cv2.solvePnP(object_points,image_points,camera_array,dist_array)
+        if not success:
+            continue
+        detection.rvec = rvec
+        detection.tvec = tvec
+        result.append(detection)
+    return result
