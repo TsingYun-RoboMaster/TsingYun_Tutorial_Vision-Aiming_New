@@ -28,11 +28,16 @@ class MNISTClassifier(nn.Module):
     def __init__(self, input_size: int = 28 * 28, num_classes: int = 10) -> None:
         super().__init__()
         # TODO(student): fill in your custom model architectures
-        raise NotImplementedError("MNIST classifier model logic not implemented!")
+        self.model = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(input_size, 128),
+            nn.ReLU(),                          # add non-linearity
+            nn.Linear(128, num_classes)
+        )
 
     def forward(self, inputs):
         # TODO(student): fill in your forward process according to your model
-        raise NotImplementedError("MNIST classifier forward logic not implemented!")
+        return self.model(inputs)
 
 
 def select_training_device(torch_module) -> str:
@@ -43,8 +48,12 @@ def select_training_device(torch_module) -> str:
     #     return "mps" for Apple Silicon GPU training
     # otherwise:
     #     return "cpu" so training still works without an accelerator
-    raise NotImplementedError("select_training_device is not implemented")
-
+    if torch_module.cuda.is_available():
+        return "cuda"
+    elif torch_module.backends.mps.is_available():
+        return "mps"
+    else:
+        return "cpu"
 
 def train_mnist_classifier(dataset_dir: Path, output_path: Path) -> Path:
     
@@ -61,8 +70,47 @@ def train_mnist_classifier(dataset_dir: Path, output_path: Path) -> Path:
     # train until validation accuracy is stable
     # save the trained model weights or serialized estimator to output_path
     # return output_path
-    raise NotImplementedError("MNIST training is not implemented")
+    device = select_training_device(torch)
+    dataset = torchvision.datasets.MNIST(root=dataset_dir, train=True, download=False, transform=torchvision.transforms.Compose([
+    torchvision.transforms.ToTensor(),
+    ]))
+    
+    train_size = int(0.8 * len(dataset))
+    val_size = len(dataset) - train_size
+    train_dataset, val_dataset = random_split(dataset, [train_size, val_size])
+    
+    train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
+    val_loader = DataLoader(val_dataset, batch_size=64, shuffle=False)
+    model = MNISTClassifier().to(device)
 
+    criterion = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=0.001)
+    num_epochs = 5
+
+    for epoch in range(num_epochs):
+        model.train()
+        for images, labels in train_loader:
+            images, labels = images.to(device), labels.to(device)
+            outputs = model(images)
+            loss = criterion(outputs, labels)
+            optimizer.zero_grad()
+            loss.backward()
+            optimizer.step()
+
+        model.eval()
+        correct, total = 0, 0
+        with torch.no_grad():
+            for images, labels in val_loader:
+                images, labels = images.to(device), labels.to(device)
+                outputs = model(images)
+                _, predicted = torch.max(outputs.data, 1)
+                total += labels.size(0)
+                correct += (predicted == labels).sum().item()
+
+        print(f'Epoch {epoch+1}/{num_epochs}, Validation Accuracy: {100 * correct / total:.2f}%')
+
+    torch.save(model.state_dict(), output_path)
+    return output_path
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train the Task 2 MNIST digit classifier.")

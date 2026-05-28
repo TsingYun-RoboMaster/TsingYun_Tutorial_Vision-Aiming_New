@@ -157,18 +157,35 @@ def detect_bbox(image: ImageLike, threshold: int = 200) -> list[CornerSet]:
     #     corners = order_corners(the four polygon vertices)
     #     append corners to corner_candidates
     # return corner_candidates
+
+    # uv run python simulator/runner.py
     image_uint8 = np.asarray(image,dtype=np.uint8)
     R = image_uint8[:,:,2]
     G = image_uint8[:,:,1]
     B = image_uint8[:,:,0]
 
-    red_mask = (R > 200) & (R > G * 1.5) & (R > B * 1.5)
+    # print(f"[DEBUG] R min/max: {R.min()}/{R.max()}, G min/max: {G.min()}/{G.max()}, B min/max: {B.min()}/{B.max()}")
+    # result:[DEBUG] R min/max: 0/88, G min/max: 0/84, B min/max: 0/255
+
+    # cv2.imwrite("debug_original.png", image_uint8)   # debug
+    # # 调试完发现框其实是蓝色的（）
+
+    red_mask = (B > G*1.5) & (B > R*1.5) & (B > threshold)
+    red_mask = red_mask.astype(np.uint8) * 255
+
+    # cv2.imwrite("debug_red_mask_raw.png", red_mask)   # debug
+    # print(f"[DEBUG] red_mask original white pixels: {np.count_nonzero(red_mask)}")
+
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT,(3,3))
     red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_OPEN, kernel)
-    red_mask = red_mask.astype(np.uint8) * 255
+
+    # cv2.imwrite("debug_red_mask.png", red_mask)   # debug
+    # print(f"[DEBUG] red_mask white pixels: {np.count_nonzero(red_mask)}")
 
     contours,_ = cv2.findContours(red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     corner_candidates = []
+
+    # print(f"[DEBUG] contours count: {len(contours)}")
 
     for contour in contours:
         if cv2.contourArea(contour)<200 :
@@ -178,7 +195,7 @@ def detect_bbox(image: ImageLike, threshold: int = 200) -> list[CornerSet]:
         if len(polygon)!=4 :
             continue
         x, y, w, h = cv2.boundingRect(polygon)
-        if not cv2.isContourConves(polygon) or w/h<0.5 or w/h >3.0:
+        if not cv2.isContourConvex(polygon) or w/h<0.5 or w/h >3.0:
             continue
         
         pts = [(float(p[0][0]), float(p[0][1])) for p in polygon]
@@ -195,12 +212,19 @@ def detect_mnist_board(image: ImageLike, threshold: int = 200) -> list[Detection
     # Step 2: call crop_bbox(...) to extract candidate crops.
     # Step 3: call classify_mnist_digit(...) on each crop and filter low-confidence results.
     # Step 4: package the remaining results as Detection objects.
+
+    # print(f"[DEBUG] detect_mnist_board called, image shape: {image.shape}")
+
     corner_candidates = detect_bbox(image, threshold)
+    # print(f"[DEBUG] corner_candidates: {len(corner_candidates)}")
+
     candidate_crops = crop_bbox(image, corner_candidates)
+    # print(f"[DEBUG] candidate_crops: {len(candidate_crops)}")
+
     detections = []
     for i, crop in enumerate(candidate_crops):
         class_id, confidence = classify_mnist_digit(crop)
-        if confidence < 0.9 :
+        if confidence < 0.8 :
             continue
         bbox = _bbox_from_corners(corner_candidates[i])
         detection = Detection(
@@ -210,6 +234,8 @@ def detect_mnist_board(image: ImageLike, threshold: int = 200) -> list[Detection
             corners=corner_candidates[i]
         )
         detections.append(detection)
+    
+    # print(f"[DEBUG] detections: {len(detections)}")
     return detections
 
 def solve_pnp(

@@ -47,12 +47,18 @@ class FallbackPipeline:
 
             detections = detect_mnist_board(image, threshold=self.threshold)
 
+            # debug print
+            # print(f"[DEBUG] detections count: {len(detections)}")   # debug print
+
             # Filter to confident detections
             good = [d for d in detections if d.class_id >= 0 and d.confidence >= 0.2]
+            # print(f"[DEBUG] good detections: {len(good)}")   # debug print
+
             if not good:
                 good = detections  # fallback: use any detection
 
             if not good:
+                # print("[DEBUG] entering lost/fallback branch")   # debug print
                 self._lost_count += 1
                 if self.tracker.is_tracking and self._lost_count <= 20:
                     px, py, pz = self.tracker.predict(self.latency * self.latency_multiplier)
@@ -65,9 +71,16 @@ class FallbackPipeline:
                 return self._center_fallback(image, camera_matrix, f"no target in {len(detections)} detections")
 
             self._lost_count = 0
+            # print("[DEBUG] entering tracking branch")   # debug print
 
             # Estimate 3D positions for all detections
-            positions = [self._estimate_position(d, camera_matrix) for d in good]
+            # positions = [self._estimate_position(d, camera_matrix) for d in good]
+            from detector import solve_pnp
+            good = solve_pnp(good, camera_matrix, self.board_width_meters, self.board_height_meters)
+            # print(f"[DEBUG] after solve_pnp, good count: {len(good)}")   # debug print
+
+            positions = [(d.tvec[0][0], d.tvec[1][0], d.tvec[2][0]) for d in good]
+            # print(f"[DEBUG] positions: {positions}")   # debug print
 
             # Nearest-neighbor: use current filtered position
             if self.tracker.is_tracking:
@@ -91,14 +104,25 @@ class FallbackPipeline:
 
             # TODO: optionally enable a hard reset here when `class_id` changes
 
-            self.tracker.update(cur_x, cur_y, cur_z, dt)
-            pred_x, pred_y, pred_z = self.tracker.predict(self.latency * self.latency_multiplier)
+            # print(f"[DEBUG] best_idx: {best_idx}, cur_x: {cur_x:.2f}, cur_y: {cur_y:.2f}, cur_z: {cur_z:.2f}")   # debug print
+            # print(f"[DEBUG] tracker.is_tracking: {self.tracker.is_tracking}")   # debug print
+
+            ### self.tracker.update(cur_x, cur_y, cur_z, dt)
+
+            # print(f"[DEBUG] after update, is_tracking: {self.tracker.is_tracking}")   # debug print
+
+            ### pred_x, pred_y, pred_z = self.tracker.predict(self.latency * self.latency_multiplier)
+            pred_x, pred_y, pred_z = cur_x, cur_y, cur_z
+            
+            # print(f"[DEBUG] pred: ({pred_x:.2f}, {pred_y:.2f}, {pred_z:.2f})")   # debug print
 
             # Clamp
             pred_z = max(1.0, min(pred_z, 200.0))
             max_xy = abs(pred_z) * 2.0
             pred_x = max(-max_xy, min(pred_x, max_xy))
             pred_y = max(-max_xy, min(pred_y, max_xy))
+
+            # print(f"[DEBUG] aim point: ({float(pred_x):.2f}, {float(pred_y):.2f}, {float(pred_z):.2f})")   # debug print
 
             # Build detection visualization data
             dets_payload = []
@@ -156,4 +180,5 @@ class FallbackPipeline:
         ray_x = (u - cx) / fx
         ray_y = (v - cy) / fy
         px, py, pz = ray_x * self.target_depth, ray_y * self.target_depth, self.target_depth
+        
         return PipelineResult(AimMessage(float(px), float(py), float(pz)), used_fallback=True, reason=reason)
