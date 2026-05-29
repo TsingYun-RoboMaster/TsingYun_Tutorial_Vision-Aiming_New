@@ -122,11 +122,20 @@ def _is_valid_pose_result(result):
 def estimate_marker_pose(marker_corners, marker_length_meters, camera_matrix, dist_coeffs):
     object_points = create_marker_object_points(marker_length_meters)
 
-    # TODO(student): Estimate one marker pose with OpenCV solvePnP.
-    # Input: detected 2D marker corners, marker size, camera_matrix, and dist_coeffs.
-    # Output: rvec and tvec.
-    # `object_points` has already been prepared for you.
-    raise NotImplementedError("estimate_marker_pose is not implemented")
+    # 把检测到的角点整理成 (4, 2) 的二维图像点。
+    image_points = np.asarray(marker_corners, dtype=np.float32).reshape(-1, 2)
+
+    # 对于正方形 marker，IPPE_SQUARE 是专门、最稳的求解器。
+    ok, rvec, tvec = cv2.solvePnP(
+        object_points,
+        image_points,
+        camera_matrix,
+        dist_coeffs,
+        flags=cv2.SOLVEPNP_IPPE_SQUARE,
+    )
+    if not ok:
+        raise RuntimeError("solvePnP failed to estimate marker pose.")
+    return rvec, tvec
 
 
 def render_virtual_object(frame, rvec, tvec, camera_matrix, dist_coeffs, vertices, faces):
@@ -143,8 +152,51 @@ def render_virtual_object(frame, rvec, tvec, camera_matrix, dist_coeffs, vertice
     # 5. Draw the triangle edges or filled triangle on frame.
     #
     # Model size normalization can be tricky at first; we recommend asking AI for help.
-    
-    raise NotImplementedError("render_virtual_object is not implemented")
+
+    if not vertices or not faces:
+        return frame
+
+    verts = np.asarray(vertices, dtype=np.float64)
+    tris = np.asarray(faces, dtype=np.int32)
+
+    # 1. 归一化模型：平移到几何中心、缩放到单位尺度，再放大到约一个 marker 大小，
+    #    并整体抬起，使其"站"在 marker 平面上方（marker 平面法向为 +z，向外）。
+    center = verts.mean(axis=0)
+    verts = verts - center
+    max_extent = float(np.max(np.abs(verts))) or 1.0
+    verts = verts / max_extent  # 归一化到 [-1, 1]
+
+    model_scale = MARKER_LENGTH_METERS  # 让模型大小与 marker 接近
+    verts = verts * model_scale
+    # 抬起到 marker 上方（marker 坐标系 z 轴指向相机外侧）。
+    verts[:, 2] += model_scale
+
+    # 3. 把三维顶点投影到图像平面。
+    image_points, _ = cv2.projectPoints(verts, rvec, tvec, camera_matrix, dist_coeffs)
+    image_points = image_points.reshape(-1, 2)
+
+    # 按深度（相机坐标系 z）排序，远的面先画，近的后画，做一个简单的画家算法。
+    R, _ = cv2.Rodrigues(rvec)
+    cam_pts = (R @ verts.T).T + np.asarray(tvec, dtype=np.float64).reshape(1, 3)
+    face_depth = cam_pts[tris].mean(axis=1)[:, 2]
+    draw_order = np.argsort(-face_depth)
+
+    h, w = frame.shape[:2]
+    for fi in draw_order:
+        tri = tris[fi]
+        pts = image_points[tri]
+        if not np.all(np.isfinite(pts)):
+            continue
+        poly = np.round(pts).astype(np.int32)
+        # 简单剔除完全落在画面外的三角形。
+        if np.all(poly[:, 0] < 0) or np.all(poly[:, 0] >= w) or \
+           np.all(poly[:, 1] < 0) or np.all(poly[:, 1] >= h):
+            continue
+        # 5. 填充三角面 + 描边，便于直观看清姿态。
+        cv2.fillConvexPoly(frame, poly, (0, 200, 120), lineType=cv2.LINE_AA)
+        cv2.polylines(frame, [poly], isClosed=True, color=(0, 60, 30), thickness=1, lineType=cv2.LINE_AA)
+
+    return frame
 
 
 def process_frame(frame, dictionary, camera_matrix, dist_coeffs, vertices, faces):

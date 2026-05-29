@@ -27,41 +27,85 @@ class MNISTClassifier(nn.Module):
 
     def __init__(self, input_size: int = 28 * 28, num_classes: int = 10) -> None:
         super().__init__()
-        # TODO(student): fill in your custom model architectures
-        raise NotImplementedError("MNIST classifier model logic not implemented!")
+        # 一个简单的多层感知机：展平 -> 隐藏层(256) -> ReLU -> 隐藏层(128) -> ReLU -> 输出层(10)。
+        # 用 nn.Sequential 串起来，forward 直接调用即可。
+        self.net = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(input_size, 256),
+            nn.ReLU(),
+            nn.Linear(256, 128),
+            nn.ReLU(),
+            nn.Linear(128, num_classes),
+        )
 
     def forward(self, inputs):
-        # TODO(student): fill in your forward process according to your model
-        raise NotImplementedError("MNIST classifier forward logic not implemented!")
+        return self.net(inputs)
 
 
 def select_training_device(torch_module) -> str:
-    # TODO(student): Pick the best accelerator available on the student's PC.
-    # if torch reports CUDA is available:
-    #     return "cuda" for NVIDIA GPU training
-    # else if torch reports MPS is available:
-    #     return "mps" for Apple Silicon GPU training
-    # otherwise:
-    #     return "cpu" so training still works without an accelerator
-    raise NotImplementedError("select_training_device is not implemented")
+    # 选择最优可用的训练设备：CUDA > MPS > CPU。
+    if torch_module.cuda.is_available():
+        return "cuda"
+    if torch_module.backends.mps.is_available():
+        return "mps"
+    return "cpu"
 
 
 def train_mnist_classifier(dataset_dir: Path, output_path: Path) -> Path:
-    
+
     from torch.utils.data import DataLoader, random_split
     import torchvision
-    # TODO(student): Train the MNIST digit classifier used by model.py.
-    # device = select_training_device(torch)
-    # move the model and each batch to device
-    # read training images and labels from dataset_dir
-    # split examples into training and validation sets
-    # preprocess every image the same way model.preprocess_mnist_crop does
-    # model = MNISTClassifier()
-    # choose loss function, optimizer, batch size, and number of epochs
-    # train until validation accuracy is stable
-    # save the trained model weights or serialized estimator to output_path
-    # return output_path
-    raise NotImplementedError("MNIST training is not implemented")
+    from torchvision import transforms
+
+    device = select_training_device(torch)
+    print(f"Training on device: {device}")
+
+    # 与 model.preprocess_mnist_crop 保持一致：28x28、单通道、归一化到 [0,1]。
+    transform = transforms.Compose([
+        transforms.Resize((28, 28)),
+        transforms.ToTensor(),  # 自动转 [0,1]，形状 (1,28,28)
+    ])
+
+    full_train = torchvision.datasets.MNIST(
+        root=dataset_dir.parent if dataset_dir.name == "MNIST" else dataset_dir,
+        train=True, download=True, transform=transform,
+    )
+    # 划分训练/验证集（90% / 10%）。
+    n_val = max(1, int(len(full_train) * 0.1))
+    n_train = len(full_train) - n_val
+    train_set, val_set = random_split(full_train, [n_train, n_val])
+
+    train_loader = DataLoader(train_set, batch_size=128, shuffle=True)
+    val_loader = DataLoader(val_set, batch_size=256, shuffle=False)
+
+    model = MNISTClassifier().to(device)
+    criterion = nn.CrossEntropyLoss()
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+
+    epochs = 5
+    for epoch in range(epochs):
+        model.train()
+        for images, labels in train_loader:
+            images, labels = images.to(device), labels.to(device)
+            optimizer.zero_grad()
+            loss = criterion(model(images), labels)
+            loss.backward()
+            optimizer.step()
+
+        # 验证集准确率。
+        model.eval()
+        correct = total = 0
+        with torch.no_grad():
+            for images, labels in val_loader:
+                images, labels = images.to(device), labels.to(device)
+                preds = model(images).argmax(dim=1)
+                correct += int((preds == labels).sum().item())
+                total += labels.size(0)
+        print(f"Epoch {epoch + 1}/{epochs}  val_acc={correct / total:.4f}")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(model.state_dict(), output_path)
+    return output_path
 
 
 def parse_args() -> argparse.Namespace:

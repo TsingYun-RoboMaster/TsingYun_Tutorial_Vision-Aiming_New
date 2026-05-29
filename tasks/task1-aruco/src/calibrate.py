@@ -20,8 +20,11 @@ CALIBRATION_IMAGE_GLOB = "*.jpg"
 # set PATTERN_SIZE to the number of inner chessboard corners, not square count
 # measure one square side length in meters and store it in SQUARE_SIZE_METERS
 CALIBRATION_TARGET_TYPE = "chessboard"
-PATTERN_SIZE = (-1, -1)
-SQUARE_SIZE_METERS = -1
+# 内角点数量 (cols, rows)，即每行/每列方格交叉点数量（= 方格数 - 1）。
+# 这里以常见的 9x6 标定板为例，使用时请改成你自己标定板的实际内角点数。
+PATTERN_SIZE = (9, 6)
+# 单个方格边长，单位米。请替换成你打印/使用的标定板实测值。
+SQUARE_SIZE_METERS = 0.025
 
 CAMERA_PARAMS_PATH = TASK_ROOT / "output" / "camera_params.json"
 
@@ -31,29 +34,26 @@ def list_calibration_images():
 
 
 def create_board_points(pattern_size, square_size_meters):
-    # TODO(student): Build the 3D corner coordinates of your calibration board.
-    # cols, rows = pattern_size
-    # for each row from 0 to rows - 1:
-    #     for each col from 0 to cols - 1:
-    #         index = row * cols + col
-    #         x = col * square_size_meters
-    #         y = row * square_size_meters
-    #         z = 0 because the chessboard is a flat plane
-    #         points[index] = (x, y, z)
-    # return points as float32
-    raise NotImplementedError("create_board_points is not implemented")
+    # 构造标定板内角点的三维世界坐标（行主序，z=0 因为是平面板）。
+    cols, rows = pattern_size
+    points = np.zeros((rows * cols, 3), dtype=np.float32)
+    # np.mgrid 生成网格坐标，[..., :2] 填入 (x, y)，z 保持 0。
+    grid = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2)  # 行主序：先遍历 col 再换 row
+    points[:, :2] = grid * float(square_size_meters)
+    return points
 
 
 def detect_calibration_points(gray_image, pattern_size):
-    # TODO(student): Detect and refine the calibration points in one image.
-    # flags = adaptive threshold + image normalization
-    # found, corners = cv2.findChessboardCorners(gray_image, pattern_size, flags)
-    # if found is false:
-    #     return false and an empty point array
-    # stop_criteria = max iterations plus sub-pixel epsilon threshold
-    # refined = cv2.cornerSubPix(gray_image, corners, window size, dead zone, stop_criteria)
-    # return true and refined corner positions
-    raise NotImplementedError("detect_calibration_points is not implemented")
+    # 在单张灰度图中检测并亚像素精化棋盘格角点。
+    flags = cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE
+    found, corners = cv2.findChessboardCorners(gray_image, pattern_size, flags)
+    if not found:
+        return False, np.empty((0, 1, 2), dtype=np.float32)
+
+    # 亚像素精化：最多 30 次迭代或角点移动小于 0.001 像素时停止。
+    stop_criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+    refined = cv2.cornerSubPix(gray_image, corners, (11, 11), (-1, -1), stop_criteria)
+    return True, refined
 
 
 def _is_valid_calibration_result(result):
@@ -75,13 +75,14 @@ def _is_valid_calibration_result(result):
 
 
 def calibrate_camera(object_points, image_points, image_size):
-    # TODO(student): Run camera calibration from all matched 3D / 2D points.
-    # call cv2.calibrateCamera with all object/image point pairs
-    # read rms reprojection error, camera_matrix, and dist_coeffs
-    # if OpenCV fails or returns non-finite values:
-    #     raise a clear error
-    # return camera_matrix and dist_coeffs
-    raise NotImplementedError("calibrate_camera is not implemented")
+    # 用所有匹配好的 3D/2D 点对运行张正友标定。
+    rms, camera_matrix, dist_coeffs, _rvecs, _tvecs = cv2.calibrateCamera(
+        object_points, image_points, image_size, None, None
+    )
+    if not np.all(np.isfinite(camera_matrix)) or not np.all(np.isfinite(dist_coeffs)):
+        raise RuntimeError("Calibration produced non-finite parameters.")
+    print(f"Calibration RMS reprojection error: {rms:.4f} px")
+    return camera_matrix, dist_coeffs
 
 
 def save_camera_params(camera_matrix, dist_coeffs, image_size, output_path):

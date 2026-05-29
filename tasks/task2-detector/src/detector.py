@@ -109,43 +109,95 @@ def crop_bbox(image: np.ndarray, corner_candidates: Sequence[Sequence[Point2D]])
 
 
 def order_corners(corners: Sequence[Point2D]) -> CornerSet:
-    # TODO(student): Sort the four target corners into a stable order.
-    # Input: four 2D corners in arbitrary order.
-    # Output: corners ordered as top-left, top-right, bottom-right, bottom-left.
-    # Compute a stable ordering rule that works for the target board geometry.
-    raise NotImplementedError("order_corners is not implemented")
+    # 把四个角点稳定排序为：左上(LU)、右上(RU)、右下(RD)、左下(LD)。
+    # 经典方法：x+y 最小为左上、最大为右下；x-y 最小为左下、最大为右上。
+    pts = np.asarray(corners, dtype=np.float32).reshape(-1, 2)
+    if pts.shape[0] != 4:
+        raise ValueError(f"Expected 4 corners, got {pts.shape[0]}")
+
+    s = pts.sum(axis=1)
+    diff = pts[:, 0] - pts[:, 1]
+    lu = pts[int(np.argmin(s))]
+    rd = pts[int(np.argmax(s))]
+    ru = pts[int(np.argmax(diff))]
+    ld = pts[int(np.argmin(diff))]
+    return (
+        (float(lu[0]), float(lu[1])),
+        (float(ru[0]), float(ru[1])),
+        (float(rd[0]), float(rd[1])),
+        (float(ld[0]), float(ld[1])),
+    )
 
 
 def detect_bbox(image: ImageLike, threshold: int = 200) -> list[CornerSet]:
-    # TODO(student): Detect board candidates.
-    # image_array = convert image to an OpenCV-compatible uint8 array
-    # red_mask = threshold reddish pixels into a binary image
-    # optionally clean red_mask with morphology so small noisy blobs disappear
-    # contours = cv2.findContours(red_mask)
-    # corner_candidates = []
-    # for each contour:
-    #     if contour area is too small:
-    #         continue
-    #     polygon = cv2.approxPolyDP(contour, epsilon, closed=true)
-    #     if polygon does not have exactly 4 edges/corners:
-    #         continue
-    #     if polygon is not convex or has unreasonable aspect ratio:
-    #         continue
-    #     corners = order_corners(the four polygon vertices)
-    #     append corners to corner_candidates
-    # return corner_candidates
-    raise NotImplementedError("detect_bbox is not implemented")
+    # 检测红色目标板候选，返回每个候选的四个有序角点。
+    # 输入按 RGB 约定处理（与 runner / 测试一致）。
+    img = np.asarray(image, dtype=np.uint8)
+    if img.ndim != 3 or img.shape[2] != 3:
+        raise ValueError("detect_bbox expects an RGB image")
+
+    r = img[:, :, 0].astype(np.int16)
+    g = img[:, :, 1].astype(np.int16)
+    b = img[:, :, 2].astype(np.int16)
+
+    # 红色像素：R 通道高，且明显高于 G、B。
+    red_mask = ((r >= threshold) & (r - g >= 60) & (r - b >= 60)).astype(np.uint8) * 255
+
+    # 形态学闭运算填补边框缝隙，开运算去掉小噪点。
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+    red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_CLOSE, kernel)
+    red_mask = cv2.morphologyEx(red_mask, cv2.MORPH_OPEN, kernel)
+
+    contours, _ = cv2.findContours(red_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+
+    image_area = float(img.shape[0] * img.shape[1])
+    corner_candidates: list[CornerSet] = []
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area < max(100.0, image_area * 0.0005):  # 太小的忽略
+            continue
+
+        perimeter = cv2.arcLength(contour, True)
+        polygon = cv2.approxPolyDP(contour, 0.04 * perimeter, True)
+        if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+            continue
+
+        pts = polygon.reshape(-1, 2)
+        w = np.linalg.norm(pts[0] - pts[1])
+        h = np.linalg.norm(pts[1] - pts[2])
+        if w < 1 or h < 1:
+            continue
+        aspect = max(w, h) / min(w, h)
+        if aspect > 4.0:  # 长宽比过于离谱的排除
+            continue
+
+        corner_candidates.append(order_corners([tuple(p) for p in pts]))
+
+    return corner_candidates
 
 
-def detect_mnist_board(image: ImageLike, threshold: int = 200) -> list[Detection]:
-    # TODO(student): Classify detected MNIST-board candidates and filter them.
-    # Input: one RGB image and a threshold parameter.
-    # Output: a list of Detection objects.
-    # Step 1: call detect_bbox(...) to get board candidates.
-    # Step 2: call crop_bbox(...) to extract candidate crops.
-    # Step 3: call classify_mnist_digit(...) on each crop and filter low-confidence results.
-    # Step 4: package the remaining results as Detection objects.
-    raise NotImplementedError("detect_mnist_board is not implemented")
+def detect_mnist_board(image: ImageLike, threshold: int = 200, min_confidence: float = 0.5) -> list[Detection]:
+    # 检测 + 分类 MNIST 目标板，返回置信度足够的 Detection 列表。
+    candidates = detect_bbox(image, threshold=threshold)
+    if not candidates:
+        return []
+
+    crops = crop_bbox(np.asarray(image, dtype=np.uint8), candidates)
+
+    detections: list[Detection] = []
+    for corners, crop in zip(candidates, crops):
+        digit, confidence = classify_mnist_digit(crop)
+        if confidence < min_confidence:
+            continue
+        detections.append(
+            Detection(
+                class_id=int(digit),
+                confidence=float(confidence),
+                bbox=_bbox_from_corners(corners),
+                corners=corners,
+            )
+        )
+    return detections
 
 
 def solve_pnp(
@@ -155,23 +207,39 @@ def solve_pnp(
     board_height_meters: float,
     dist_coeffs: Sequence[float] | None = None,
 ) -> list[Detection]:
-    # TODO(student): Fill rvec and tvec for every valid Detection.
-    # half_width = board_width_meters / 2
-    # half_height = board_height_meters / 2
-    # object_points = four physical board corners as float32:
-    #     (-half_width, -half_height, 0)
-    #     (half_width, -half_height, 0)
-    #     (half_width, half_height, 0)
-    #     (-half_width, half_height, 0)
-    # camera_array = camera_matrix as a 3x3 float64 array
-    # dist_array = zero distortion if dist_coeffs is not provided
-    # result = []
-    # for each detection:
-    #     image_points = detection.corners as a float32 4x2 array
-    #     call cv2.solvePnP with object_points, image_points, camera_array, and dist_array
-    #     if OpenCV reports failure:
-    #         skip this detection or raise a clear error
-    #     fill detection.rvec and detection.tvec with the OpenCV result
-    #     append detection to result
-    # return result
-    raise NotImplementedError("solve_pnp is not implemented")
+    # 为每个有效 Detection 计算 rvec / tvec（板子坐标系原点在板中心，z 轴朝外）。
+    half_w = board_width_meters / 2.0
+    half_h = board_height_meters / 2.0
+    # 角点顺序与 detection.corners 一致：LU, RU, RD, LD。
+    object_points = np.array(
+        [
+            [-half_w, -half_h, 0.0],
+            [half_w, -half_h, 0.0],
+            [half_w, half_h, 0.0],
+            [-half_w, half_h, 0.0],
+        ],
+        dtype=np.float32,
+    )
+
+    camera_array = np.asarray(camera_matrix, dtype=np.float64).reshape(3, 3)
+    if dist_coeffs is None:
+        dist_array = np.zeros((5, 1), dtype=np.float64)
+    else:
+        dist_array = np.asarray(dist_coeffs, dtype=np.float64).reshape(-1, 1)
+
+    result: list[Detection] = []
+    for detection in detections:
+        image_points = np.asarray(detection.corners, dtype=np.float32).reshape(-1, 2)
+        ok, rvec, tvec = cv2.solvePnP(
+            object_points,
+            image_points,
+            camera_array,
+            dist_array,
+            flags=cv2.SOLVEPNP_IPPE_SQUARE,
+        )
+        if not ok:
+            continue
+        detection.rvec = rvec
+        detection.tvec = tvec
+        result.append(detection)
+    return result
