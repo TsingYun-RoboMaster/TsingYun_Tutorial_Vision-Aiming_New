@@ -89,7 +89,7 @@ uv run python simulator/runner.py
 
 ```bash
 uv run pytest tests/python/test_task2_detector.py
-uv run pytest tests/python/test_task2_mnist_model.py
+
 ```
 
 说明：
