@@ -107,12 +107,11 @@ class FallbackPipeline:
             # print(f"[DEBUG] best_idx: {best_idx}, cur_x: {cur_x:.2f}, cur_y: {cur_y:.2f}, cur_z: {cur_z:.2f}")   # debug print
             # print(f"[DEBUG] tracker.is_tracking: {self.tracker.is_tracking}")   # debug print
 
-            ### self.tracker.update(cur_x, cur_y, cur_z, dt)
+            self.tracker.update(cur_x, cur_y, cur_z, dt)
 
             # print(f"[DEBUG] after update, is_tracking: {self.tracker.is_tracking}")   # debug print
 
-            ### pred_x, pred_y, pred_z = self.tracker.predict(self.latency * self.latency_multiplier)
-            pred_x, pred_y, pred_z = cur_x, cur_y, cur_z
+            pred_x, pred_y, pred_z = self.tracker.predict(self.latency * self.latency_multiplier)
             
             # print(f"[DEBUG] pred: ({pred_x:.2f}, {pred_y:.2f}, {pred_z:.2f})")   # debug print
 

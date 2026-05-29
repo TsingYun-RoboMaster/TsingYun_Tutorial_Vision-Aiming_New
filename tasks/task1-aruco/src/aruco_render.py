@@ -27,7 +27,7 @@ ARUCO_OUTPUT_VIDEO_PATH = TASK_ROOT / "output" / "aruco_result.mp4"
 # TODO(student): use this path if you want to render one of the provided OBJ models.
 # start with cube.obj while debugging because its shape makes pose errors obvious
 # after the pose is stable, switch to another OBJ model from res/models
-MODEL_PATH = TASK_ROOT / "res" / "models" / "cube.obj"
+MODEL_PATH = TASK_ROOT / "res" / "models" / "african_head.obj"
 OUTPUT_DIR = TASK_ROOT / "output"
 
 
@@ -126,7 +126,11 @@ def estimate_marker_pose(marker_corners, marker_length_meters, camera_matrix, di
     # Input: detected 2D marker corners, marker size, camera_matrix, and dist_coeffs.
     # Output: rvec and tvec.
     # `object_points` has already been prepared for you.
-    raise NotImplementedError("estimate_marker_pose is not implemented")
+    result = cv2.solvePnP(object_points, marker_corners, camera_matrix, dist_coeffs)
+    success, rvec, tvec = result
+    if not success:
+        raise ValueError("Pose estimation failed or returned invalid pose.")
+    return rvec, tvec
 
 
 def render_virtual_object(frame, rvec, tvec, camera_matrix, dist_coeffs, vertices, faces):
@@ -143,8 +147,25 @@ def render_virtual_object(frame, rvec, tvec, camera_matrix, dist_coeffs, vertice
     # 5. Draw the triangle edges or filled triangle on frame.
     #
     # Model size normalization can be tricky at first; we recommend asking AI for help.
-    
-    raise NotImplementedError("render_virtual_object is not implemented")
+    vertices_np = np.array(vertices, dtype=np.float32)
+    faces_np = np.array(faces, dtype=np.int32)
+
+    center = np.mean(vertices_np, axis=0)   # compute the model center
+    vertices_centered = vertices_np - center
+    max_extent = np.max(np.abs(vertices_centered))
+    scale = (MARKER_LENGTH_METERS * 0.5) / max_extent   # scale the model to fit within the marker size (adjust the 0.5 factor as needed)
+    vertices_scaled = vertices_centered * scale
+    vertices_scaled[:, 2] += MARKER_LENGTH_METERS * 0.5   # translate up so the bottom of the model sits on the marker plane
+
+    img_pts, _ = cv2.projectPoints(vertices_scaled, rvec, tvec, camera_matrix, dist_coeffs)
+    img_pts = img_pts.reshape(-1, 2)
+
+    for face in faces_np:
+        pt1 = tuple(img_pts[face[0]].astype(int))
+        pt2 = tuple(img_pts[face[1]].astype(int))
+        pt3 = tuple(img_pts[face[2]].astype(int))
+
+        cv2.polylines(frame, [np.array([pt1, pt2, pt3])], isClosed=True, color=(0, 0, 255), thickness=2)
 
 
 def process_frame(frame, dictionary, camera_matrix, dist_coeffs, vertices, faces):

@@ -13,7 +13,7 @@ struct TrackState
 {
     bool tracking{false};
     Vec3 position{};
-    Vec3 velocity{};
+    Vec3 velocity{};   // optional, can be used for debugging or advanced features
 };
 
 class KalmanTracker
