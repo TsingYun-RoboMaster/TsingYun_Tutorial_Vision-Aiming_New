@@ -155,6 +155,14 @@ def render_virtual_object(frame, rvec, tvec, camera_matrix, dist_coeffs, vertice
     max_extent = np.max(np.abs(vertices_centered))
     scale = (MARKER_LENGTH_METERS * 0.5) / max_extent   # scale the model to fit within the marker size (adjust the 0.5 factor as needed)
     vertices_scaled = vertices_centered * scale
+
+    rotation = np.array([
+        [1, 0, 0],
+        [0, 0, -1],
+        [0, 1, 0],
+    ], dtype=np.float32)
+    vertices_scaled = vertices_scaled @ rotation.T
+
     vertices_scaled[:, 2] += MARKER_LENGTH_METERS * 0.5   # translate up so the bottom of the model sits on the marker plane
 
     img_pts, _ = cv2.projectPoints(vertices_scaled, rvec, tvec, camera_matrix, dist_coeffs)
@@ -165,7 +173,7 @@ def render_virtual_object(frame, rvec, tvec, camera_matrix, dist_coeffs, vertice
         pt2 = tuple(img_pts[face[1]].astype(int))
         pt3 = tuple(img_pts[face[2]].astype(int))
 
-        cv2.polylines(frame, [np.array([pt1, pt2, pt3])], isClosed=True, color=(0, 0, 255), thickness=2)
+        cv2.polylines(frame, [np.array([pt1, pt2, pt3])], isClosed=True, color=(255, 0, 0), thickness=1)
 
 
 def process_frame(frame, dictionary, camera_matrix, dist_coeffs, vertices, faces):

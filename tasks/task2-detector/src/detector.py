@@ -160,17 +160,13 @@ def detect_bbox(image: ImageLike, threshold: int = 200) -> list[CornerSet]:
 
     # uv run python simulator/runner.py
     image_uint8 = np.asarray(image,dtype=np.uint8)
-    R = image_uint8[:,:,2]
+    R = image_uint8[:,:,0]
     G = image_uint8[:,:,1]
-    B = image_uint8[:,:,0]
-
-    # print(f"[DEBUG] R min/max: {R.min()}/{R.max()}, G min/max: {G.min()}/{G.max()}, B min/max: {B.min()}/{B.max()}")
-    # result:[DEBUG] R min/max: 0/88, G min/max: 0/84, B min/max: 0/255
+    B = image_uint8[:,:,2]
 
     # cv2.imwrite("debug_original.png", image_uint8)   # debug
-    # # 调试完发现框其实是蓝色的（）
 
-    red_mask = (B > G*1.5) & (B > R*1.5) & (B > threshold)
+    red_mask = (R > G*1.5) & (R > B*1.5) & (R > threshold)
     red_mask = red_mask.astype(np.uint8) * 255
 
     # cv2.imwrite("debug_red_mask_raw.png", red_mask)   # debug
